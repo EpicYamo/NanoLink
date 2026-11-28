@@ -114,7 +114,9 @@ class TransmitterView(QWidget):
         self.aileron_max_seen = 1150
         self.elevator_min_seen = 1850
         self.elevator_max_seen = 1150
-        self.setMinimumSize(500, 350)
+        self.dump_pressed_until = 0.0
+        self.rth_pressed_until = 0.0
+        self.setMinimumSize(580, 400)
 
     def set_rc(self, rc: dict) -> None:
         self.rc = dict(rc)
@@ -126,7 +128,51 @@ class TransmitterView(QWidget):
         self.aileron_max_seen = max(self.aileron_max_seen, roll)
         self.elevator_min_seen = min(self.elevator_min_seen, pitch)
         self.elevator_max_seen = max(self.elevator_max_seen, pitch)
+        # Momentary trigger buttons: hold the "pressed" state for 10 s so a
+        # quick tap is visible.
+        now = time.monotonic()
+        if rc.get("dump_trigger"):
+            self.dump_pressed_until = now + 10.0
+        if rc.get("rth_trigger"):
+            self.rth_pressed_until = now + 10.0
         self.update()
+
+    # --- drawing helpers -----------------------------------------------------
+    def _draw_switch(self, p: QPainter, cx: float, cy: float, label: str, position: int) -> None:
+        w, h = 96, 26
+        x = int(cx - w / 2)
+        y = int(cy - h / 2)
+        p.setPen(QPen(QColor("#3b4b61"), 1))
+        p.setBrush(QColor("#1a293a"))
+        p.drawRoundedRect(x, y, w, h, 6, 6)
+        p.setFont(QFont("Sans Serif", 8))
+        p.setPen(QColor("#63758d"))
+        for i in range(3):
+            p.drawText(x + 13 + i * 30, cy + 4, str(i))
+        knob_x = x + 12 + max(0, min(2, position)) * 30
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor("#f5c451"))
+        p.drawEllipse(knob_x - 6, cy - 6, 12, 12)
+        p.setPen(QColor("#c4d0df"))
+        p.setFont(QFont("Sans Serif", 9, QFont.Weight.DemiBold))
+        p.drawText(x, cy - 14, label)
+
+    def _draw_pot(self, p: QPainter, cx: float, cy: float, label: str) -> None:
+        p.setPen(QPen(QColor("#3b4b61"), 1))
+        p.setBrush(QColor("#1a293a"))
+        p.drawRoundedRect(int(cx - 26), int(cy - 10), 52, 20, 4, 4)
+        p.setPen(QColor("#c4d0df"))
+        p.setFont(QFont("Monospace", 8))
+        p.drawText(int(cx - 24), cy + 4, label)
+
+    def _draw_button(self, p: QPainter, cx: float, cy: float, label: str,
+                     pressed: bool, color: str) -> None:
+        p.setPen(QPen(QColor("#3b4b61"), 1))
+        p.setBrush(QColor(color) if pressed else QColor("#1a293a"))
+        p.drawRoundedRect(int(cx - 22), int(cy - 12), 44, 24, 5, 5)
+        p.setPen(QColor("#0b1119") if pressed else QColor("#9aaac0"))
+        p.setFont(QFont("Sans Serif", 8, QFont.Weight.DemiBold))
+        p.drawText(int(cx - 21), cy + 4, label)
 
     def paintEvent(self, _event) -> None:
         painter = QPainter(self)
@@ -134,12 +180,30 @@ class TransmitterView(QWidget):
         painter.fillRect(self.rect(), QColor("#111a27"))
         painter.setPen(QColor("#e7edf5"))
         painter.setFont(QFont("Sans Serif", 11, QFont.Weight.DemiBold))
-        painter.drawText(18, 26, "LIVE TRANSMITTER INPUTS (RECEIVED BY AIRCRAFT)")
+        painter.drawText(18, 26, "TRANSMITTER LAYOUT (RECEIVED BY AIRCRAFT)")
 
         width = self.width()
-        cy = int(self.height() * 0.51)
-        lx, rx = int(width * 0.29), int(width * 0.70)
-        radius = 66
+        height = self.height()
+
+        armed = bool(self.rc.get("armed", False))
+        mode_value = int(self.rc.get("throttle_mode", 0) or 0)
+        trims = int(self.rc.get("trim_flags", 0) or 0)
+        rate_pm = int(self.rc.get("throttle_boost", 0) or 0)
+        dump_pressed = time.monotonic() < self.dump_pressed_until
+        rth_pressed = time.monotonic() < self.rth_pressed_until
+
+        # Top: two 3-way switches. The right one is the arm switch (left = arm).
+        self._draw_switch(painter, width * 0.24, 46, "MODE", mode_value)
+        self._draw_switch(painter, width * 0.76, 46, "ARM", 0 if armed else 1)
+
+        # Pots above the joysticks (slightly inward). Right one is the rate knob.
+        self._draw_pot(painter, width * 0.24, 90, "POT")
+        self._draw_pot(painter, width * 0.76, 90, f"RATE {rate_pm / 10:.0f}%")
+
+        # Joysticks.
+        cy = int(height * 0.47)
+        lx, rx = int(width * 0.24), int(width * 0.76)
+        radius = 62
         for x, label in ((lx, "THROTTLE"), (rx, "ROLL / PITCH")):
             painter.setPen(QPen(QColor("#63758d"), 2))
             painter.setBrush(QColor("#1a293a"))
@@ -148,15 +212,13 @@ class TransmitterView(QWidget):
             painter.drawLine(x - radius, cy, x + radius, cy)
             painter.drawLine(x, cy - radius, x, cy + radius)
             painter.setPen(QColor("#9aaac0"))
-            painter.drawText(x - 50, cy + radius + 26, label)
+            painter.setFont(QFont("Sans Serif", 9))
+            painter.drawText(x - 45, cy + radius + 22, label)
 
         throttle = int(self.rc.get("throttle_us", 1000) or 1000)
         roll = int(self.rc.get("aileron_us", 1500) or 1500)
         pitch = int(self.rc.get("elevator_us", 1500) or 1500)
 
-        # Normalize each direction independently from the auto-calibrated
-        # center to the observed extreme, so the dot reaches the circle
-        # boundary once the sticks have visited their limits.
         ty = cy + int((1.0 - max(0.0, min(1.0, (throttle - 1000) / 1000))) * radius - radius)
         if roll < self.aileron_center:
             denom = max(1, self.aileron_center - self.aileron_min_seen)
@@ -170,9 +232,6 @@ class TransmitterView(QWidget):
         else:
             denom = max(1, self.elevator_max_seen - self.elevator_center)
             py = cy + int(min(1.0, (pitch - self.elevator_center) / denom) * radius)
-        # Clamp the roll/pitch dot inside the circle: when both axes hit
-        # their extremes simultaneously, the raw position lands on the corner
-        # of a square (outside the circle). Scale it back to the boundary.
         dx = px - rx
         dy = py - cy
         dist = math.sqrt(dx * dx + dy * dy)
@@ -185,19 +244,22 @@ class TransmitterView(QWidget):
             painter.setBrush(QColor("#f5c451"))
             painter.drawEllipse(x - 9, y - 9, 18, 18)
 
-        armed = bool(self.rc.get("armed", False))
-        mode_value = self.rc.get("throttle_mode", "—")
-        mode_label = {0: "MANUAL (0)", 1: "STABILIZED (1)", 2: "STABILIZED (2)"}.get(mode_value, str(mode_value))
-        trims = int(self.rc.get("trim_flags", 0) or 0)
-        trim_names = ("ELEV ↑", "ELEV ↓", "AIL →", "AIL ←")
-        active_trims = [name for bit, name in enumerate(trim_names) if trims & (1 << bit)]
-        if not active_trims:
-            active_trims = ["none"]
-        status = f"ARM: {'ARMED' if armed else 'DISARMED'}     THROTTLE MODE: {mode_label}"
+        # Trigger buttons below the left (throttle) joystick.
+        self._draw_button(painter, lx - 34, cy + radius + 48, "DUMP", dump_pressed, "#59c6a5")
+        self._draw_button(painter, lx + 34, cy + radius + 48, "RTH", rth_pressed, "#f06c75")
+
+        # Four trim buttons around the right joystick: two stacked on the left,
+        # two side by side below.
+        self._draw_button(painter, rx - radius - 46, cy - 18, "T1", bool(trims & 1), "#70a5ff")
+        self._draw_button(painter, rx - radius - 46, cy + 18, "T2", bool(trims & 2), "#70a5ff")
+        self._draw_button(painter, rx - 24, cy + radius + 48, "T3", bool(trims & 4), "#70a5ff")
+        self._draw_button(painter, rx + 24, cy + radius + 48, "T4", bool(trims & 8), "#70a5ff")
+
+        mode_label = {0: "MANUAL", 1: "STABILIZED", 2: "STABILIZED"}.get(mode_value, str(mode_value))
         painter.setPen(QColor("#c4d0df"))
-        painter.setFont(QFont("Monospace", 10))
-        painter.drawText(18, self.height() - 42, status)
-        painter.drawText(18, self.height() - 20, "TRIM BUTTONS: " + ", ".join(active_trims))
+        painter.setFont(QFont("Monospace", 9))
+        painter.drawText(18, height - 16,
+                         f"ARM: {'ARMED' if armed else 'DISARMED'}    MODE: {mode_label}    RATE: {rate_pm / 10:.0f}%")
 
 
 class AxisPlot(QWidget):

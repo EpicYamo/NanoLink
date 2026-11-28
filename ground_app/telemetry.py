@@ -89,8 +89,7 @@ class TelemetryStore:
                 "mag_ok": packet.get("mag_ok", False),
                 "accel_mg": packet.get("accel_mg", [0, 0, 0]),
                 "gyro_cdeg_s": packet.get("gyro_cdeg_s", [0, 0, 0]),
-                "attitude_roll_cdeg": packet.get("attitude_roll_cdeg", 0),
-                "attitude_pitch_cdeg": packet.get("attitude_pitch_cdeg", 0),
+                "mag_counts": packet.get("mag_counts", [0, 0, 0]),
             }
             self.baro = {
                 "ok": packet.get("baro_ok", False),
@@ -108,6 +107,8 @@ class TelemetryStore:
                 "elevator_us": packet.get("elevator_us", 0),
                 "aux1": packet.get("aux1", 0),
                 "trim_flags": packet.get("trim_flags", 0),
+                "dump_trigger": bool(packet.get("dump_trigger", False)),
+                "rth_trigger": bool(packet.get("rth_trigger", False)),
                 "throttle_boost": packet.get("throttle_boost", 0),
                 "throttle_mode": packet.get("throttle_mode", 0),
                 "rc_age_ms": packet.get("rc_age_ms", 65535),
@@ -146,6 +147,8 @@ class TelemetryStore:
                 "elevator_us": packet.get("elevator_us", 0),
                 "aux1": pot1 & 0x03FF,
                 "trim_flags": (pot1 >> 12) & 0x0F,
+                "dump_trigger": bool((pot1 >> 10) & 1),
+                "rth_trigger": bool((pot1 >> 11) & 1),
                 "throttle_boost": packet.get("pot2", 0),
                 "throttle_mode": packet.get("switch2", 0),
                 "packets": packet.get("seq", 0),

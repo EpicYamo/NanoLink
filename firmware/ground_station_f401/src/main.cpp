@@ -408,8 +408,8 @@ void printSensorFrame(const NanoLinkProtocol::SensorFrame &frame, const uint8_t 
   Serial.print(frame.accelMg[0]); Serial.print(','); Serial.print(frame.accelMg[1]); Serial.print(','); Serial.print(frame.accelMg[2]);
   Serial.print(F("],\"gyro_cdeg_s\":["));
   Serial.print(frame.gyroCentiDps[0]); Serial.print(','); Serial.print(frame.gyroCentiDps[1]); Serial.print(','); Serial.print(frame.gyroCentiDps[2]);
-  Serial.print(F("],\"attitude_roll_cdeg\":")); Serial.print(frame.attitudeRollCentiDeg);
-  Serial.print(F(",\"attitude_pitch_cdeg\":")); Serial.print(frame.attitudePitchCentiDeg);
+  Serial.print(F("],\"mag_counts\":["));
+  Serial.print(frame.magCounts[0]); Serial.print(','); Serial.print(frame.magCounts[1]); Serial.print(','); Serial.print(frame.magCounts[2]);
   Serial.print(F("],\"pressure_pa\":")); Serial.print(frame.pressurePa);
   Serial.print(F(",\"temperature_centi_c\":")); Serial.print(frame.temperatureCentiC);
   Serial.println('}');
@@ -430,6 +430,8 @@ void printControlFrame(const NanoLinkProtocol::ControlFrame &frame, const uint8_
   Serial.print(F(",\"elevator_us\":")); Serial.print(frame.elevatorUs);
   Serial.print(F(",\"aux1\":")); Serial.print(frame.pot1 & NanoLinkProtocol::POT1_AUX_MASK);
   Serial.print(F(",\"trim_flags\":")); Serial.print((frame.pot1 >> NanoLinkProtocol::POT1_TRIM_SHIFT) & 0x0F);
+  Serial.print(F(",\"dump_trigger\":")); printBool((frame.pot1 >> NanoLinkProtocol::POT1_DUMP_TRIGGER_SHIFT) & 1);
+  Serial.print(F(",\"rth_trigger\":")); printBool((frame.pot1 >> NanoLinkProtocol::POT1_RTH_TRIGGER_SHIFT) & 1);
   Serial.print(F(",\"throttle_boost\":")); Serial.print(frame.pot2);
   Serial.print(F(",\"throttle_mode\":")); Serial.print(frame.throttleMode);
   Serial.print(F(",\"rc_age_ms\":")); Serial.print(frame.rcAgeMs);
