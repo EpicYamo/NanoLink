@@ -107,7 +107,13 @@ void loadTrims() {
 }
 
 void readSwitches() {
-  packet.armed = analogRead(PIN_ARM_SWITCH) > 800 ? 1 : 0;
+  // 3-position arm switch (wired "reversed": left = high). Left = armed,
+  // middle/right = unassigned. Report all three states so the ground station
+  // can show the physical position.
+  const int armRaw = analogRead(PIN_ARM_SWITCH);
+  if (armRaw > 700) packet.armed = 2;       // left = armed
+  else if (armRaw > 300) packet.armed = 1;  // middle = unassigned
+  else packet.armed = 0;                    // right = unassigned
 
   const int modeRaw = analogRead(PIN_THROTTLE_MODE);
   if (modeRaw < 300) packet.switch2State = 0;

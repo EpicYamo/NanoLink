@@ -116,6 +116,7 @@ class TelemetryStore:
                 "rc_packets": packet.get("rc_packets", 0),
                 "left_trim_us": packet.get("left_trim_us", 0),
                 "right_trim_us": packet.get("right_trim_us", 0),
+                "arm_pos": packet.get("arm_pos", 0),
             }
             self.radio.update({
                 "air_tx_ok": packet.get("air_tx_ok", 0),
@@ -155,6 +156,7 @@ class TelemetryStore:
                 "throttle_boost": packet.get("pot2", 0),
                 "throttle_mode": packet.get("switch2", 0),
                 "packets": packet.get("seq", 0),
+                "arm_pos": packet.get("arm_pos", 0),
             }
             self.last_sniff_at = self.updated_at
         elif kind == "radio_test":

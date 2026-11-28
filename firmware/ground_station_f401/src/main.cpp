@@ -266,7 +266,8 @@ void handleRcSniff() {
   Serial.print(F(",\"throttle_us\":")); Serial.print(sniff.throttle);
   Serial.print(F(",\"aileron_us\":")); Serial.print(sniff.aileron);
   Serial.print(F(",\"elevator_us\":")); Serial.print(sniff.elevator);
-  Serial.print(F(",\"armed\":")); printBool(sniff.armed);
+  Serial.print(F(",\"armed\":")); printBool(sniff.armed == 2);
+  Serial.print(F(",\"arm_pos\":")); Serial.print(sniff.armed);
   Serial.print(F(",\"switch2\":")); Serial.print(sniff.switch2State);
   Serial.print(F(",\"pot1\":")); Serial.print(sniff.pot1);
   Serial.print(F(",\"pot2\":")); Serial.print(sniff.pot2);
@@ -480,6 +481,7 @@ void printControlFrame(const NanoLinkProtocol::ControlFrame &frame, const uint8_
   Serial.print(F(",\"air_tx_failed\":")); Serial.print(frame.telemetryTxFailed);
   Serial.print(F(",\"left_trim_us\":")); Serial.print(frame.leftTrimUs);
   Serial.print(F(",\"right_trim_us\":")); Serial.print(frame.rightTrimUs);
+  Serial.print(F(",\"arm_pos\":")); Serial.print(frame.armPos);
   Serial.println('}');
 }
 

@@ -183,16 +183,18 @@ class TransmitterView(QWidget):
         width = self.width()
         height = self.height()
 
-        armed = bool(self.rc.get("armed", False))
         mode_value = int(self.rc.get("throttle_mode", 0) or 0)
+        arm_pos = int(self.rc.get("arm_pos", 0) or 0)
         trims = int(self.rc.get("trim_flags", 0) or 0)
         rate_pm = int(self.rc.get("throttle_boost", 0) or 0)
         dump_pressed = time.monotonic() < self.dump_pressed_until
         rth_pressed = time.monotonic() < self.rth_pressed_until
 
-        # Top: two 3-way switches. Left = flight mode, right = arm (left = armed).
-        self._draw_switch(painter, width * 0.24, 48, ("MAN", "STB", "STB"), mode_value)
-        self._draw_switch(painter, width * 0.76, 48, ("ARM", "NULL(SW)", "NULL(SW)"), 0 if armed else 1)
+        # Top: two 3-way switches. Left = flight mode, right = arm. Both are
+        # wired "reversed" (left = high reading), so the firmware value is
+        # mirrored back to a physical left->right position (2 - value).
+        self._draw_switch(painter, width * 0.24, 48, ("STB", "STB", "MAN"), 2 - mode_value)
+        self._draw_switch(painter, width * 0.76, 48, ("ARM", "NULL(SW)", "NULL(SW)"), 2 - arm_pos)
 
         # Pots above the joysticks. Left is unused/faulty, right is the throw-rate knob.
         self._draw_pot(painter, width * 0.24, 92, "NULL(POT) 0%")
@@ -243,15 +245,15 @@ class TransmitterView(QWidget):
             painter.drawEllipse(x - 9, y - 9, 18, 18)
 
         # Trigger buttons below the left (throttle) joystick.
-        self._draw_button(painter, lx - 34, cy + radius + 48, "DUMP", dump_pressed)
-        self._draw_button(painter, lx + 34, cy + radius + 48, "RTH", rth_pressed)
+        self._draw_button(painter, lx - 34, cy + radius + 48, "RTH", rth_pressed)
+        self._draw_button(painter, lx + 34, cy + radius + 48, "DUMP", dump_pressed)
 
         # Four trim buttons around the right joystick: two stacked on the left,
         # two side by side below.
         self._draw_button(painter, rx - radius - 46, cy - 18, "ELEV↑", bool(trims & 1))
         self._draw_button(painter, rx - radius - 46, cy + 18, "ELEV↓", bool(trims & 2))
-        self._draw_button(painter, rx - 24, cy + radius + 48, "AIL→", bool(trims & 4))
-        self._draw_button(painter, rx + 24, cy + radius + 48, "AIL←", bool(trims & 8))
+        self._draw_button(painter, rx - 24, cy + radius + 48, "AIL←", bool(trims & 8))
+        self._draw_button(painter, rx + 24, cy + radius + 48, "AIL→", bool(trims & 4))
 
 
 class AxisPlot(QWidget):
@@ -398,7 +400,6 @@ class MainWindow(QMainWindow):
         root_layout.setContentsMargins(12, 12, 12, 10)
         root_layout.setSpacing(10)
         root_layout.addLayout(self._make_connection_bar())
-        self._make_status_grid()  # builds self.tiles for status logic (not shown)
         self.tabs = QTabWidget()
         self.tabs.addTab(self._make_aircraft_tab(), "Aircraft")
         self.tabs.addTab(self._make_controls_tab(), "Transmitter")
@@ -439,22 +440,6 @@ class MainWindow(QMainWindow):
         row.addWidget(self.refresh_button)
         row.addWidget(self.connect_button)
         return row
-
-    def _make_status_grid(self) -> QWidget:
-        panel = QWidget()
-        grid = QGridLayout(panel)
-        grid.setContentsMargins(0, 0, 0, 0)
-        self.tiles = {
-            "serial": StatusTile("USB serial"),
-            "radio": StatusTile("Aircraft Connection"),
-            "rc": StatusTile("Transmitter Connection"),
-            "imu": StatusTile("MPU6500"),
-            "baro": StatusTile("BMP280"),
-            "gps": StatusTile("NEO-8M GPS"),
-        }
-        for col, key in enumerate(self.tiles):
-            grid.addWidget(self.tiles[key], 0, col)
-        return panel
 
     def _make_aircraft_tab(self) -> QWidget:
         page = QWidget()
@@ -778,7 +763,6 @@ class MainWindow(QMainWindow):
             self.port = serial.Serial(device, 115200, timeout=0)
         except serial.SerialException as exc:
             self.port = None
-            self.tiles["serial"].set_state("OPEN FAILED", device, "#e27676")
             self.statusBar().showMessage(f"Could not open {device}: {exc}")
             return
         self.rx_buffer.clear()
@@ -793,7 +777,6 @@ class MainWindow(QMainWindow):
         self.store.command = {}
         self._refresh_mission_summary()
         self.connect_button.setText("Disconnect")
-        self.tiles["serial"].set_state("CONNECTED", device, "#55cf9a")
         self.statusBar().showMessage(f"Connected to {device} at 115200 baud")
 
     def _disconnect(self) -> None:
@@ -804,7 +787,6 @@ class MainWindow(QMainWindow):
                 pass
         self.port = None
         self.connect_button.setText("Connect")
-        self.tiles["serial"].set_state("DISCONNECTED", "No serial input", "#e2aa57")
         self.statusBar().showMessage("Disconnected")
 
     def _mode_changed(self) -> None:

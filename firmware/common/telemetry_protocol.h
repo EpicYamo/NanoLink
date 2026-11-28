@@ -90,6 +90,7 @@ struct __attribute__((packed)) ControlFrame {
   uint16_t telemetryTxFailed;
   int16_t leftTrimUs;
   int16_t rightTrimUs;
+  uint8_t armPos;   // 3-position arm switch (0=right, 1=middle, 2=left/armed)
 };
 
 // Latitude/longitude are degrees * 1e7, altitude is millimeters,

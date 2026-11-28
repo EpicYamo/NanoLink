@@ -225,7 +225,7 @@ void applyControl(bool linkOk) {
   }
 
   uint16_t throttle = ESC_MIN_US;
-  if (rc.armed) {
+  if (rc.armed == 2) {  // arm switch: left position = armed
     const uint16_t input = constrain(rc.throttle, 1000, 2000);
     throttle = map(input, 1000, 2000, ESC_MIN_US, ESC_MAX_US);
   }
@@ -768,7 +768,7 @@ void sendTelemetryDump(bool linkOk) {
   {
     NanoLinkProtocol::ControlFrame frame{};
     frame.flags = (linkOk ? NanoLinkProtocol::CONTROL_RC_VALID : 0) |
-                  (rc.armed ? NanoLinkProtocol::CONTROL_ARMED : 0) |
+                  ((rc.armed == 2) ? NanoLinkProtocol::CONTROL_ARMED : 0) |
                   (gps.streamSeen ? NanoLinkProtocol::CONTROL_GPS_STREAM : 0) |
                   (gps.fix ? NanoLinkProtocol::CONTROL_GPS_FIX : 0);
     frame.throttleUs = rc.throttle;
@@ -783,6 +783,7 @@ void sendTelemetryDump(bool linkOk) {
     frame.telemetryTxFailed = telemetryTxFailed;
     frame.leftTrimUs = leftElevonTrimUs;
     frame.rightTrimUs = rightElevonTrimUs;
+    frame.armPos = rc.armed;
     transmitFrame(frame, NanoLinkProtocol::TYPE_CONTROL);
   }
 
@@ -1093,7 +1094,7 @@ void loop() {
       if (incoming.throttle >= 900 && incoming.throttle <= 2100 &&
           incoming.aileron >= 900 && incoming.aileron <= 2100 &&
           incoming.elevator >= 900 && incoming.elevator <= 2100 &&
-          incoming.armed <= 1 && incoming.switch2State <= 2) {
+          incoming.armed <= 2 && incoming.switch2State <= 2) {
         rc = incoming;
         lastRcPacketMs = millis();
         haveRcPacket = true;
