@@ -8,8 +8,8 @@ from collections import deque
 
 import serial
 from serial.tools import list_ports
-from PySide6.QtCore import Qt, QTimer, QUrl
-from PySide6.QtGui import QColor, QDesktopServices, QFont, QPainter, QPen, QPointF, QPolygonF
+from PySide6.QtCore import Qt, QTimer, QUrl, QPointF
+from PySide6.QtGui import QColor, QDesktopServices, QFont, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
