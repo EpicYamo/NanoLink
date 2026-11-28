@@ -665,9 +665,9 @@ void sendCommandAck(uint8_t opcode, uint8_t result, uint16_t commandSequence) {
   transmitFrame(frame, NanoLinkProtocol::TYPE_COMMAND_ACK);
 }
 
-void handleCommandFrame() {
+void handleCommandFrame(const uint8_t *raw) {
   NanoLinkProtocol::CommandFrame command{};
-  radio.read(&command, sizeof(command));
+  memcpy(&command, raw, sizeof(command));
   if (command.header.magic != NanoLinkProtocol::MAGIC ||
       command.header.version != NanoLinkProtocol::VERSION ||
       command.header.type != NanoLinkProtocol::TYPE_COMMAND) {
@@ -1082,15 +1082,22 @@ void loop() {
   }
 
   if (radioReady) {
-    uint8_t pipe = 0;
-    while (radio.available(&pipe)) {
-      if (pipe == 1) {
-        // Mission commands arrive on the ground-station pipe.
-        handleCommandFrame();
+    // Dispatch by CONTENT (magic header), not the reported pipe number:
+    // RX_P_NO reflects the last received packet, so RC and commands can be
+    // mis-routed when they interleave in the RX FIFO.
+    while (radio.available()) {
+      uint8_t raw[32]{};
+      radio.read(raw, sizeof(raw));
+      NanoLinkProtocol::Header header{};
+      memcpy(&header, raw, sizeof(header));
+      if (header.magic == NanoLinkProtocol::MAGIC &&
+          header.version == NanoLinkProtocol::VERSION &&
+          header.type == NanoLinkProtocol::TYPE_COMMAND) {
+        handleCommandFrame(raw);
         continue;
       }
       RcPacket incoming{};
-      radio.read(&incoming, sizeof(incoming));
+      memcpy(&incoming, raw, sizeof(incoming));
       if (incoming.throttle >= 900 && incoming.throttle <= 2100 &&
           incoming.aileron >= 900 && incoming.aileron <= 2100 &&
           incoming.elevator >= 900 && incoming.elevator <= 2100 &&

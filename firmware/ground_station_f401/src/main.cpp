@@ -246,13 +246,13 @@ void radioStartListening() {
   radio.startListening();
 }
 
-void handleRcSniff() {
+void handleRcSniff(const uint8_t *raw) {
   RcPacket sniff{};
-  radio.read(&sniff, sizeof(sniff));
+  memcpy(&sniff, raw, sizeof(sniff));
   if (sniff.throttle < 900 || sniff.throttle > 2100 ||
       sniff.aileron < 900 || sniff.aileron > 2100 ||
       sniff.elevator < 900 || sniff.elevator > 2100 ||
-      sniff.armed > 1 || sniff.switch2State > 2) {
+      sniff.armed > 2 || sniff.switch2State > 2) {
     return; // not a plausible Nano packet; ignore
   }
   ++sniffPackets;
@@ -553,11 +553,7 @@ void emitStatus() {
   Serial.println('}');
 }
 
-void handleRadioPacket() {
-  uint8_t raw[32]{};
-  radio.read(raw, sizeof(raw));
-  lastRpd = radio.testRPD();  // signal strength of this aircraft packet (> -64 dBm)
-
+void handleRadioPacket(const uint8_t *raw) {
   NanoLinkProtocol::Header header{};
   memcpy(&header, raw, sizeof(header));
   if (header.magic != NanoLinkProtocol::MAGIC || header.version != NanoLinkProtocol::VERSION) return;
@@ -590,6 +586,26 @@ void handleRadioPacket() {
     }
     default:
       break;
+  }
+}
+
+// Read one received payload and dispatch by CONTENT (magic header), not by the
+// reported pipe number. The nRF24 RX_P_NO field reflects the most recently
+// received packet, not the top of the RX FIFO, so when RC (pipe 0) and
+// telemetry (pipe 1) interleave the pipe number is stale and would mis-route
+// telemetry to the RC sniffer (which then discards it as an invalid RC packet).
+void handleOnePacket() {
+  uint8_t raw[32]{};
+  radio.read(raw, sizeof(raw));
+  lastRpd = radio.testRPD();  // signal strength of this packet (> -64 dBm)
+
+  NanoLinkProtocol::Header header{};
+  memcpy(&header, raw, sizeof(header));
+  if (header.magic == NanoLinkProtocol::MAGIC &&
+      header.version == NanoLinkProtocol::VERSION) {
+    handleRadioPacket(raw);
+  } else {
+    handleRcSniff(raw);
   }
 }
 
@@ -914,10 +930,8 @@ void radioDiagLoop() {
     Serial.println('}');
   }
   if (diagRxOn && diagBeginOk) {
-    uint8_t pipe = 0;
-    while (radio.available(&pipe)) {
-      if (pipe == 0) handleRcSniff();
-      else handleRadioPacket();
+    while (radio.available()) {
+      handleOnePacket();
     }
   }
 }
@@ -966,10 +980,8 @@ void loop() {
     beginOled();
   }
   if (radioReady) {
-    uint8_t pipe = 0;
-    while (radio.available(&pipe)) {
-      if (pipe == 0) handleRcSniff();
-      else handleRadioPacket();
+    while (radio.available()) {
+      handleOnePacket();
     }
   }
 #endif
