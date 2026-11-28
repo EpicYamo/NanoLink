@@ -139,7 +139,7 @@ class TransmitterView(QWidget):
 
     # --- drawing helpers -----------------------------------------------------
     def _draw_switch(self, p: QPainter, cx: float, cy: float, labels: tuple, position: int) -> None:
-        w, h = 120, 28
+        w, h = 150, 28
         x = int(cx - w / 2)
         y = int(cy - h / 2)
         p.setPen(QPen(QColor("#3b4b61"), 1))
@@ -319,10 +319,11 @@ class MainWindow(QMainWindow):
         root_layout.setContentsMargins(12, 12, 12, 10)
         root_layout.setSpacing(10)
         root_layout.addLayout(self._make_connection_bar())
-        root_layout.addWidget(self._make_status_grid())
+        self._make_status_grid()  # builds self.tiles for status logic (not shown)
         self.tabs = QTabWidget()
-        self.tabs.addTab(self._make_overview_tab(), "Overview")
+        self.tabs.addTab(self._make_aircraft_tab(), "Aircraft")
         self.tabs.addTab(self._make_controls_tab(), "Transmitter")
+        self.tabs.addTab(self._make_debug_tab(), "Debug")
         self.tabs.addTab(self._make_map_tab(), "Map / Mission")
         self.tabs.addTab(self._make_packets_tab(), "Packets")
         root_layout.addWidget(self.tabs, 1)
@@ -367,7 +368,7 @@ class MainWindow(QMainWindow):
             "serial": StatusTile("USB serial"),
             "radio": StatusTile("Aircraft Connection"),
             "rc": StatusTile("Transmitter Connection"),
-            "imu": StatusTile("MPU9250"),
+            "imu": StatusTile("MPU6500"),
             "baro": StatusTile("BMP280"),
             "gps": StatusTile("NEO-8M GPS"),
         }
@@ -375,57 +376,53 @@ class MainWindow(QMainWindow):
             grid.addWidget(self.tiles[key], 0, col)
         return panel
 
-    def _make_overview_tab(self) -> QWidget:
+    def _make_aircraft_tab(self) -> QWidget:
         page = QWidget()
-        layout = QGridLayout(page)
-        self.horizon = ArtificialHorizon()
+        layout = QVBoxLayout(page)
+
+        self.aircraft_status_label = QLabel("Aircraft Connection: —")
+        self.aircraft_status_label.setObjectName("tileValue")
+        self.tx_status_label = QLabel("TX Connection: —")
+        self.tx_status_label.setObjectName("tileValue")
+        self.sensor_status_label = QLabel("Sensors: —")
+        self.sensor_status_label.setObjectName("infoPanel")
+        self.trim_status_label = QLabel("Trim: —")
+        self.trim_status_label.setObjectName("infoPanel")
+
         self.calibrate_button = QPushButton("Calibrate level / gyro · keep aircraft still")
         self.calibrate_button.clicked.connect(self._restart_attitude_calibration)
-        self.gps_text = QLabel("Waiting for GPS data")
-        self.gps_text.setObjectName("infoPanel")
-        self.gps_text.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
-        self.gps_text.setMinimumWidth(250)
-        self.map_button = QPushButton("Open fix in OpenStreetMap")
-        self.map_button.clicked.connect(self._open_map)
-        gps_panel = QVBoxLayout()
-        gps_panel.addWidget(self.gps_text, 1)
-        gps_panel.addWidget(self.map_button)
-        self.map_button.setEnabled(False)
-        gps_widget = QWidget()
-        gps_widget.setLayout(gps_panel)
-        self.accel_plot = AxisPlot("Acceleration", "mg", 2000)
-        self.gyro_plot = AxisPlot("Angular rate", "centidegrees/s", 20000)
-        attitude_panel = QWidget()
-        attitude_layout = QVBoxLayout(attitude_panel)
-        attitude_layout.setContentsMargins(0, 0, 0, 0)
-        attitude_layout.addWidget(self.horizon, 1)
-        attitude_layout.addWidget(self.calibrate_button)
-        layout.addWidget(attitude_panel, 0, 0)
-        layout.addWidget(gps_widget, 0, 1)
-        layout.addWidget(self.accel_plot, 1, 0)
-        layout.addWidget(self.gyro_plot, 1, 1)
+
+        layout.addWidget(self.aircraft_status_label)
+        layout.addWidget(self.tx_status_label)
+        layout.addWidget(self.sensor_status_label)
+        layout.addWidget(self.trim_status_label)
+        layout.addWidget(self.calibrate_button)
+        layout.addStretch(1)
         return page
 
     def _make_controls_tab(self) -> QWidget:
         page = QWidget()
-        layout = QHBoxLayout(page)
+        layout = QVBoxLayout(page)
+        self.gcs_tx_status_label = QLabel("GCS Transmitter Connection: —")
+        self.gcs_tx_status_label.setObjectName("tileValue")
+        layout.addWidget(self.gcs_tx_status_label)
         self.transmitter_view = TransmitterView()
-        layout.addWidget(self.transmitter_view, 2)
-        self.channel_table = QTableWidget(13, 2)
-        self.channel_table.setHorizontalHeaderLabels(["Input", "Received value"])
-        self.channel_table.verticalHeader().setVisible(False)
-        self.channel_table.horizontalHeader().setStretchLastSection(True)
-        self.channel_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        self.channel_names = [
-            "Throttle", "Aileron", "Elevator", "Arm", "Flight mode",
-            "Auxiliary A5", "Throw rate A4", "Elevator trim up",
-            "Elevator trim down", "Aileron trim right", "Aileron trim left",
-            "Left stick X", "Reserved D7/D8",
-        ]
-        for row, name in enumerate(self.channel_names):
-            self.channel_table.setItem(row, 0, QTableWidgetItem(name))
-            self.channel_table.setItem(row, 1, QTableWidgetItem("—"))
-        layout.addWidget(self.channel_table, 1)
+        layout.addWidget(self.transmitter_view, 1)
+        return page
+
+    def _make_debug_tab(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        placeholder = QLabel(
+            "Debug tab — coming soon.\n\n"
+            "Here we'll connect the aircraft over USB and test real roll/pitch,\n"
+            "axis mapping, and other diagnostics. We'll build this after the\n"
+            "TX connection is solid."
+        )
+        placeholder.setWordWrap(True)
+        placeholder.setObjectName("infoPanel")
+        layout.addWidget(placeholder)
+        layout.addStretch(1)
         return page
 
     def _make_map_tab(self) -> QWidget:
@@ -690,7 +687,6 @@ class MainWindow(QMainWindow):
 
     def _restart_attitude_calibration(self) -> None:
         self.attitude.start_calibration()
-        self.horizon.set_attitude(0.0, 0.0, 0.0, False, self.attitude.calibration_status)
         pressure = self.store.baro.get("pressure_pa", 0) or 0
         if pressure:
             self.baro.calibrate(pressure)
@@ -741,14 +737,8 @@ class MainWindow(QMainWindow):
         self.event_count += 1
         self._pending_log.append(json.dumps(packet, ensure_ascii=False, separators=(",", ":")))
 
-        # Fast sensor-only UI: the horizon and plots follow the accelerometer
-        # and gyro directly. Everything else renders on timers to keep the
-        # event loop responsive.
+        # Baro baseline auto-capture on the first pressure reading.
         if packet.get("source") == "aircraft_usb" or packet.get("kind") == "sensor":
-            self.accel_plot.add_values(self.store.imu.get("accel_mg", []), self.store.imu.get("ok", False))
-            self.gyro_plot.add_values(self.store.imu.get("gyro_cdeg_s", []), self.store.imu.get("ok", False))
-            roll, pitch, heading, valid = self.attitude.update(self.store.imu)
-            self.horizon.set_attitude(roll, pitch, heading, valid, self.attitude.calibration_status)
             pressure = self.store.baro.get("pressure_pa", 0) or 0
             if pressure and not self.baro_calibrated:
                 self.baro.calibrate(pressure)
@@ -757,7 +747,6 @@ class MainWindow(QMainWindow):
     def _refresh_fast_ui(self) -> None:
         rc = self.store.rc if self.store.rc else self.store.rc_sniff
         self.transmitter_view.set_rc(rc)
-        self._update_channel_table(rc)
 
         # Auto-calibrate stick centers on the first RC packet
         # (sticks should be at rest when the ground station connects).
@@ -774,6 +763,71 @@ class MainWindow(QMainWindow):
                 f"E={self.transmitter_view.elevator_center} (trim-aware)"
             )
 
+    def _refresh_status_labels(self) -> None:
+        if self.port is None:
+            self.aircraft_status_label.setText("Aircraft Connection: DISCONNECTED")
+            self.tx_status_label.setText("TX Connection: —")
+            self.gcs_tx_status_label.setText("GCS Transmitter Connection: —")
+            self.sensor_status_label.setText("Sensors: —")
+            self.trim_status_label.setText("Trim: —")
+            return
+
+        radio = self.store.radio
+        ready = bool(radio.get("radio_ready")) and bool(radio.get("radio_chip_ok"))
+        age = int(radio.get("telemetry_age_ms", 65535) or 65535)
+        has_air_data = self.store.last_rf_packet_at > 0
+        live = ready and has_air_data and age < 5000
+
+        if live:
+            self.aircraft_status_label.setText("Aircraft Connection: AIR LINK LIVE")
+        elif ready and not has_air_data:
+            self.aircraft_status_label.setText("Aircraft Connection: RADIO READY (no aircraft data)")
+        elif ready:
+            self.aircraft_status_label.setText("Aircraft Connection: TELEMETRY STALE")
+        else:
+            self.aircraft_status_label.setText("Aircraft Connection: RADIO INIT FAIL")
+
+        rc = self.store.rc
+        since_rc = (time.monotonic() - self.store.last_rc_packet_at) * 1000 if self.store.last_rc_packet_at else 65535
+        valid = bool(rc.get("valid")) and since_rc < 5000
+        if valid:
+            self.tx_status_label.setText("TX Connection: TX LIVE (aircraft receives RC)")
+        elif self.store.last_rc_packet_at:
+            self.tx_status_label.setText("TX Connection: TX LINK LOST")
+        else:
+            self.tx_status_label.setText("TX Connection: NO DATA")
+
+        imu = self.store.imu
+        baro = self.store.baro
+        gps = self.store.gps
+        imu_txt = "OK" if imu.get("ok") else "NO DATA"
+        baro_txt = "OK" if baro.get("ok") else "NO DATA"
+        if gps.get("fix"):
+            gps_txt = f"FIX {gps.get('satellites', 0)} sat"
+        elif gps.get("stream"):
+            gps_txt = "SEARCHING"
+        else:
+            gps_txt = "NO DATA"
+        self.sensor_status_label.setText(
+            f"MPU6500: {imu_txt} · BMP280: {baro_txt} · GPS: {gps_txt}"
+        )
+
+        trim_flags = int(rc.get("trim_flags", 0) or 0)
+        names = []
+        if trim_flags & 1: names.append("ELEV↑")
+        if trim_flags & 2: names.append("ELEV↓")
+        if trim_flags & 4: names.append("AIL→")
+        if trim_flags & 8: names.append("AIL←")
+        self.trim_status_label.setText("Trim buttons: " + (", ".join(names) if names else "none"))
+
+        sniff_fresh = self.store.last_sniff_at > 0 and time.monotonic() - self.store.last_sniff_at < 2.0
+        if sniff_fresh:
+            self.gcs_tx_status_label.setText(
+                f"GCS Transmitter Connection: LIVE ({self.store.rc_sniff.get('packets', 0)} pkts)"
+            )
+        else:
+            self.gcs_tx_status_label.setText("GCS Transmitter Connection: NONE")
+
     def _refresh_slow_ui(self) -> None:
         # Flush the packet log in batches instead of once per line.
         if self._pending_log:
@@ -786,11 +840,10 @@ class MainWindow(QMainWindow):
             f"{self.store.last_packet.get('kind', '—')} "
             f"seq={self.store.last_packet.get('seq', '—')}"
         )
-        self._update_gps_panel()
+        self._refresh_status_labels()
         self._update_map_from_telemetry()
         self._refresh_command_status()
         self._refresh_mission_summary()
-        self._refresh_health()
 
     def _update_map_from_telemetry(self) -> None:
         gps = self.store.gps
@@ -901,9 +954,7 @@ class MainWindow(QMainWindow):
                 age = int(radio.get("telemetry_age_ms", 65535) or 65535)
                 has_air_data = self.store.last_rf_packet_at > 0
                 live = ready and has_air_data and age < 5000
-                air_tx = ""
-                if "air_tx_ok" in radio or "air_tx_failed" in radio:
-                    air_tx = f" · aircraft TX {radio.get('air_tx_ok', 0)}/{radio.get('air_tx_failed', 0)} failed"
+                live = ready and has_air_data and age < 5000
                 radio_value = (
                     "AIR LINK LIVE" if live else
                     "RADIO READY" if ready and not has_air_data else
@@ -912,7 +963,7 @@ class MainWindow(QMainWindow):
                 )
                 radio_detail = (
                     f"RX {radio.get('rx_packets', 0)} · lost {radio.get('lost_packets', 0)} · "
-                    f"ACK {radio.get('auto_ack_count', 0)} · age {age} ms{air_tx}"
+                    f"ACK {radio.get('auto_ack_count', 0)} · age {age} ms"
                     if has_air_data else "Ground radio ready; no aircraft telemetry yet"
                 )
                 self.tiles["radio"].set_state(
