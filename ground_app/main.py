@@ -9,7 +9,7 @@ from collections import deque
 import serial
 from serial.tools import list_ports
 from PySide6.QtCore import Qt, QTimer, QUrl
-from PySide6.QtGui import QColor, QDesktopServices, QFont, QPainter, QPen
+from PySide6.QtGui import QColor, QDesktopServices, QFont, QPainter, QPen, QPointF, QPolygonF
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -297,6 +297,85 @@ class AxisPlot(QWidget):
                 p.drawLine(x1, y1, x2, y2)
 
 
+class ElevonTrimView(QWidget):
+    """Top-view delta-wing schematic (F-22 style) showing the two elevons and
+    their aircraft-stored trim deflection. Values come only from telemetry, so
+    the display updates when the aircraft actually applies a trim change."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.left_trim_us = 0
+        self.right_trim_us = 0
+        self.setMinimumSize(430, 260)
+
+    def set_trims(self, left_us: int, right_us: int) -> None:
+        self.left_trim_us = int(left_us)
+        self.right_trim_us = int(right_us)
+        self.update()
+
+    @staticmethod
+    def _deflection_px(trim_us: int) -> float:
+        return max(-16.0, min(16.0, trim_us / 250.0 * 16.0))
+
+    def _elevon(self, p: QPainter, hx0: float, hy: float, hx1: float,
+                tx0: float, tx1: float, base_y: float, trim_us: int, label: str) -> None:
+        dy = self._deflection_px(trim_us)
+        top_y = base_y - dy  # positive trim lifts the trailing edge toward the nose
+        poly = QPolygonF([
+            QPointF(hx0, hy), QPointF(hx1, hy), QPointF(tx1, top_y), QPointF(tx0, top_y),
+        ])
+        if trim_us > 0:
+            color = QColor("#4f8ec9")
+        elif trim_us < 0:
+            color = QColor("#a34a4a")
+        else:
+            color = QColor("#24364a")
+        p.setPen(QPen(QColor("#3b4b61"), 1))
+        p.setBrush(color)
+        p.drawPolygon(poly)
+        p.setPen(QPen(QColor("#5a6b80"), 1))
+        p.drawLine(int(hx0), int(hy), int(hx1), int(hy))
+        mid = (tx0 + tx1) / 2
+        p.setPen(QColor("#c4d0df"))
+        p.setFont(QFont("Monospace", 9, QFont.Weight.DemiBold))
+        p.drawText(int(mid - 40), int(base_y + 18), f"{label} {trim_us:+d} µs")
+
+    def paintEvent(self, _event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.fillRect(self.rect(), QColor("#111a27"))
+
+        w = self.width()
+        h = self.height()
+        cx = w // 2
+        nose_y = 46
+        base_y = h - 34
+        span = int(w * 0.34)
+        depth = 26
+        gap = 8
+        hinge_y = base_y - depth
+
+        p.setPen(QColor("#e7edf5"))
+        p.setFont(QFont("Sans Serif", 11, QFont.Weight.DemiBold))
+        p.drawText(12, 24, "ELEVON TRIM (aircraft)")
+
+        wing = QPolygonF([
+            QPointF(cx, nose_y), QPointF(cx - span, base_y), QPointF(cx + span, base_y),
+        ])
+        p.setPen(QPen(QColor("#3b4b61"), 1))
+        p.setBrush(QColor("#1a293a"))
+        p.drawPolygon(wing)
+
+        p.setPen(QPen(QColor("#2c3b50"), 1))
+        p.drawLine(cx, nose_y, cx, base_y)
+
+        sweep_at_hinge = span * (hinge_y - nose_y) / (base_y - nose_y)
+        self._elevon(p, cx - sweep_at_hinge, hinge_y, cx - gap, cx - span, cx - gap,
+                     base_y, self.left_trim_us, "L")
+        self._elevon(p, cx + gap, hinge_y, cx + sweep_at_hinge, cx + gap, cx + span,
+                     base_y, self.right_trim_us, "R")
+
+
 class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
@@ -340,6 +419,7 @@ class MainWindow(QMainWindow):
         self.ui_timer.start(250)
         self._refresh_ports()
         self._apply_style()
+        self._refresh_status_labels()
 
     def _make_connection_bar(self) -> QHBoxLayout:
         row = QHBoxLayout()
@@ -380,32 +460,81 @@ class MainWindow(QMainWindow):
         page = QWidget()
         layout = QVBoxLayout(page)
 
-        self.aircraft_status_label = QLabel("Aircraft Connection: —")
-        self.aircraft_status_label.setObjectName("tileValue")
-        self.tx_status_label = QLabel("TX Connection: —")
-        self.tx_status_label.setObjectName("tileValue")
-        self.sensor_status_label = QLabel("Sensors: —")
-        self.sensor_status_label.setObjectName("infoPanel")
-        self.trim_status_label = QLabel("Trim: —")
-        self.trim_status_label.setObjectName("infoPanel")
+        top = QHBoxLayout()
+        self.air_tile = StatusTile("Aircraft Connection")
+        self.tx_tile = StatusTile("Transmitter Connection")
+        top.addWidget(self.air_tile, 2)
+        top.addWidget(self.tx_tile, 1)
+        layout.addLayout(top)
+
+        sensors = QHBoxLayout()
+        self.imu_tile = StatusTile("MPU6500 IMU")
+        self.baro_tile = StatusTile("BMP280 Baro")
+        self.gps_tile = StatusTile("GPS")
+        sensors.addWidget(self.imu_tile, 1)
+        sensors.addWidget(self.baro_tile, 1)
+        sensors.addWidget(self.gps_tile, 1)
+        layout.addLayout(sensors)
+
+        trim_row = QHBoxLayout()
+        self.trim_view = ElevonTrimView()
+        trim_row.addWidget(self.trim_view, 3)
+        trim_row.addWidget(self._make_trim_controls(), 1)
+        layout.addLayout(trim_row, 1)
 
         self.calibrate_button = QPushButton("Calibrate level / gyro · keep aircraft still")
         self.calibrate_button.clicked.connect(self._restart_attitude_calibration)
-
-        layout.addWidget(self.aircraft_status_label)
-        layout.addWidget(self.tx_status_label)
-        layout.addWidget(self.sensor_status_label)
-        layout.addWidget(self.trim_status_label)
         layout.addWidget(self.calibrate_button)
-        layout.addStretch(1)
         return page
+
+    def _make_trim_controls(self) -> QWidget:
+        box = QWidget()
+        grid = QGridLayout(box)
+        grid.setContentsMargins(8, 0, 0, 0)
+
+        title = QLabel("Adjust elevon trim")
+        title.setObjectName("tileValue")
+        grid.addWidget(title, 0, 0, 1, 2)
+        hint = QLabel("Step 6 µs · range ±250 µs\nDisplay updates when the aircraft confirms (3 s).")
+        hint.setWordWrap(True)
+        hint.setStyleSheet("color: #9aabc1; font-size: 8pt;")
+        grid.addWidget(hint, 1, 0, 1, 2)
+
+        def nudge_button(text: str, dl: int, dr: int) -> QPushButton:
+            button = QPushButton(text)
+            button.clicked.connect(lambda _c=False, _dl=dl, _dr=dr: self._nudge_trim(_dl, _dr))
+            return button
+
+        grid.addWidget(QLabel("LEFT elevon"), 2, 0, 1, 2)
+        grid.addWidget(nudge_button("− 6 µs", -6, 0), 3, 0)
+        grid.addWidget(nudge_button("+ 6 µs", +6, 0), 3, 1)
+
+        grid.addWidget(QLabel("RIGHT elevon"), 4, 0, 1, 2)
+        grid.addWidget(nudge_button("− 6 µs", 0, -6), 5, 0)
+        grid.addWidget(nudge_button("+ 6 µs", 0, +6), 5, 1)
+
+        center = QPushButton("Center both (0 µs)")
+        center.clicked.connect(lambda _c=False: self._nudge_trim(0, 0, force_center=True))
+        grid.addWidget(center, 6, 0, 1, 2)
+        grid.setRowStretch(7, 1)
+        return box
+
+    def _nudge_trim(self, dl: int, dr: int, force_center: bool = False) -> None:
+        if force_center:
+            new_left, new_right = 0, 0
+        else:
+            rc = self.store.rc
+            cur_left = int(rc.get("left_trim_us", 0) or 0)
+            cur_right = int(rc.get("right_trim_us", 0) or 0)
+            new_left = max(-250, min(250, cur_left + dl))
+            new_right = max(-250, min(250, cur_right + dr))
+        self._send_command_line(f"CMD,trim,{new_left},{new_right}")
 
     def _make_controls_tab(self) -> QWidget:
         page = QWidget()
         layout = QVBoxLayout(page)
-        self.gcs_tx_status_label = QLabel("GCS Transmitter Connection: —")
-        self.gcs_tx_status_label.setObjectName("tileValue")
-        layout.addWidget(self.gcs_tx_status_label)
+        self.gcs_tx_tile = StatusTile("GCS Transmitter Connection")
+        layout.addWidget(self.gcs_tx_tile)
         self.transmitter_view = TransmitterView()
         layout.addWidget(self.transmitter_view, 1)
         return page
@@ -764,12 +893,19 @@ class MainWindow(QMainWindow):
             )
 
     def _refresh_status_labels(self) -> None:
+        GREEN = "#55cf9a"
+        RED = "#e27676"
+        AMBER = "#e2aa57"
+        GREY = "#65758b"
+
         if self.port is None:
-            self.aircraft_status_label.setText("Aircraft Connection: DISCONNECTED")
-            self.tx_status_label.setText("TX Connection: —")
-            self.gcs_tx_status_label.setText("GCS Transmitter Connection: —")
-            self.sensor_status_label.setText("Sensors: —")
-            self.trim_status_label.setText("Trim: —")
+            self.air_tile.set_state("DISCONNECTED", "Select a USB serial port", RED)
+            self.tx_tile.set_state("NO DATA", "No aircraft telemetry", RED)
+            self.imu_tile.set_state("NO DATA", "—", RED)
+            self.baro_tile.set_state("NO DATA", "—", RED)
+            self.gps_tile.set_state("NO DATA", "—", RED)
+            self.trim_view.set_trims(0, 0)
+            self.gcs_tx_tile.set_state("NONE", "Ground station not connected", RED)
             return
 
         radio = self.store.radio
@@ -778,55 +914,67 @@ class MainWindow(QMainWindow):
         has_air_data = self.store.last_rf_packet_at > 0
         live = ready and has_air_data and age < 5000
 
+        rx = int(radio.get("rx_packets", 0) or 0)
+        lost = int(radio.get("lost_packets", 0) or 0)
+        total = rx + lost
+        quality = 100 if total == 0 else int(100 * rx / total)
+        rpd = bool(radio.get("rpd", False))
+        signal = "strong > -64 dBm" if rpd else "weak < -64 dBm"
+
         if live:
-            self.aircraft_status_label.setText("Aircraft Connection: AIR LINK LIVE")
+            detail = f"RX {rx} · lost {lost} · age {age} ms · signal {signal} · link {quality}%"
+            self.air_tile.set_state("AIR LINK LIVE", detail, GREEN)
         elif ready and not has_air_data:
-            self.aircraft_status_label.setText("Aircraft Connection: RADIO READY (no aircraft data)")
+            self.air_tile.set_state("RADIO READY", "No aircraft telemetry yet", AMBER)
         elif ready:
-            self.aircraft_status_label.setText("Aircraft Connection: TELEMETRY STALE")
+            self.air_tile.set_state("TELEMETRY STALE", f"Last packet {age} ms ago", AMBER)
         else:
-            self.aircraft_status_label.setText("Aircraft Connection: RADIO INIT FAIL")
+            self.air_tile.set_state("RADIO INIT FAIL", "Check aircraft radio", RED)
 
         rc = self.store.rc
         since_rc = (time.monotonic() - self.store.last_rc_packet_at) * 1000 if self.store.last_rc_packet_at else 65535
         valid = bool(rc.get("valid")) and since_rc < 5000
         if valid:
-            self.tx_status_label.setText("TX Connection: TX LIVE (aircraft receives RC)")
+            self.tx_tile.set_state("TX LIVE", "Aircraft receives RC", GREEN)
         elif self.store.last_rc_packet_at:
-            self.tx_status_label.setText("TX Connection: TX LINK LOST")
+            self.tx_tile.set_state("TX LINK LOST", f"RC age {int(since_rc)} ms", RED)
         else:
-            self.tx_status_label.setText("TX Connection: NO DATA")
+            self.tx_tile.set_state("NO DATA", "No aircraft telemetry", RED)
 
         imu = self.store.imu
         baro = self.store.baro
         gps = self.store.gps
-        imu_txt = "OK" if imu.get("ok") else "NO DATA"
-        baro_txt = "OK" if baro.get("ok") else "NO DATA"
-        if gps.get("fix"):
-            gps_txt = f"FIX {gps.get('satellites', 0)} sat"
-        elif gps.get("stream"):
-            gps_txt = "SEARCHING"
-        else:
-            gps_txt = "NO DATA"
-        self.sensor_status_label.setText(
-            f"MPU6500: {imu_txt} · BMP280: {baro_txt} · GPS: {gps_txt}"
+        self.imu_tile.set_state(
+            "OK" if imu.get("ok") else "NO DATA",
+            "accel + gyro" if imu.get("ok") else "not detected",
+            GREEN if imu.get("ok") else RED,
         )
+        self.baro_tile.set_state(
+            "OK" if baro.get("ok") else "NO DATA",
+            "pressure + temp" if baro.get("ok") else "not detected",
+            GREEN if baro.get("ok") else RED,
+        )
+        if gps.get("fix"):
+            gps_value, gps_detail, gps_color = "FIX", f"{gps.get('satellites', 0)} satellites", GREEN
+        elif gps.get("stream"):
+            gps_value, gps_detail, gps_color = "SEARCHING", f"{gps.get('satellites', 0)} sat, no fix", AMBER
+        else:
+            gps_value, gps_detail, gps_color = "NO DATA", "no NMEA stream", RED
+        self.gps_tile.set_state(gps_value, gps_detail, gps_color)
 
-        trim_flags = int(rc.get("trim_flags", 0) or 0)
-        names = []
-        if trim_flags & 1: names.append("ELEV↑")
-        if trim_flags & 2: names.append("ELEV↓")
-        if trim_flags & 4: names.append("AIL→")
-        if trim_flags & 8: names.append("AIL←")
-        self.trim_status_label.setText("Trim buttons: " + (", ".join(names) if names else "none"))
+        # Trim comes only from aircraft telemetry, so a press shows the new
+        # value only after the aircraft actually applies it (next 3 s dump).
+        self.trim_view.set_trims(
+            int(rc.get("left_trim_us", 0) or 0),
+            int(rc.get("right_trim_us", 0) or 0),
+        )
 
         sniff_fresh = self.store.last_sniff_at > 0 and time.monotonic() - self.store.last_sniff_at < 2.0
         if sniff_fresh:
-            self.gcs_tx_status_label.setText(
-                f"GCS Transmitter Connection: LIVE ({self.store.rc_sniff.get('packets', 0)} pkts)"
-            )
+            self.gcs_tx_tile.set_state(
+                "LIVE", f"{self.store.rc_sniff.get('packets', 0)} packets heard", GREEN)
         else:
-            self.gcs_tx_status_label.setText("GCS Transmitter Connection: NONE")
+            self.gcs_tx_tile.set_state("NONE", "Transmitter not heard", RED)
 
     def _refresh_slow_ui(self) -> None:
         # Flush the packet log in batches instead of once per line.

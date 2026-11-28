@@ -80,6 +80,7 @@ class TelemetryStore:
                 "rx_packets": packet.get("rx_packets", self.radio.get("rx_packets", 0)),
                 "lost_packets": packet.get("lost_packets", self.radio.get("lost_packets", 0)),
                 "auto_ack_count": packet.get("auto_ack_count", self.radio.get("auto_ack_count", 0)),
+                "rpd": packet.get("rpd", self.radio.get("rpd", False)),
             })
         if kind == "link":
             self.radio.update(packet)
@@ -113,6 +114,8 @@ class TelemetryStore:
                 "throttle_mode": packet.get("throttle_mode", 0),
                 "rc_age_ms": packet.get("rc_age_ms", 65535),
                 "rc_packets": packet.get("rc_packets", 0),
+                "left_trim_us": packet.get("left_trim_us", 0),
+                "right_trim_us": packet.get("right_trim_us", 0),
             }
             self.radio.update({
                 "air_tx_ok": packet.get("air_tx_ok", 0),
