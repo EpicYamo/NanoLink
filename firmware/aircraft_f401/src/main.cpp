@@ -125,6 +125,12 @@ struct GpsState {
 RcPacket rc{};
 GpsState gps{};
 NanoLinkProtocol::SensorFrame sensorData{};
+// Per-elevon trim, stored on the aircraft and adjustable from the ground
+// station (CMD_TRIM). Applied to the final servo pulse so it survives stick
+// re-centering and is visible in telemetry. RAM-only for now (no EEPROM on the
+// F401 board); persistence can be added later.
+int16_t leftElevonTrimUs = 0;
+int16_t rightElevonTrimUs = 0;
 bool radioReady = false;
 bool imuReady = false;
 bool imuHasMagnetometer = false;
@@ -276,7 +282,13 @@ void applyControl(bool linkOk) {
     left = right;
     right = tmp;
   }
-  outputsWrite(left, right, throttle);
+  // Per-elevon trim is added to the physical surface after the swap so it is
+  // tied to the left/right output pin rather than the roll/pitch mix.
+  int32_t leftOut = static_cast<int32_t>(left) + leftElevonTrimUs;
+  int32_t rightOut = static_cast<int32_t>(right) + rightElevonTrimUs;
+  leftOut = constrain(leftOut, (int32_t)1000, (int32_t)2000);
+  rightOut = constrain(rightOut, (int32_t)1000, (int32_t)2000);
+  outputsWrite(static_cast<uint16_t>(leftOut), static_cast<uint16_t>(rightOut), throttle);
 }
 
 bool i2cDevicePresent(uint8_t address) {
@@ -638,6 +650,12 @@ uint16_t payloadUint16(const uint8_t *payload, uint8_t offset) {
   return value;
 }
 
+int16_t payloadInt16(const uint8_t *payload, uint8_t offset) {
+  int16_t value = 0;
+  memcpy(&value, payload + offset, sizeof(value));
+  return value;
+}
+
 void sendCommandAck(uint8_t opcode, uint8_t result, uint16_t commandSequence) {
   NanoLinkProtocol::CommandAckFrame frame{};
   frame.opcode = opcode;
@@ -712,6 +730,13 @@ void handleCommandFrame() {
       // Draft: record the request only. Navigation execution comes later.
       mission.state = NanoLinkProtocol::MISSION_RTH_REQUESTED;
       break;
+    case NanoLinkProtocol::CMD_TRIM: {
+      const int16_t left = payloadInt16(command.payload, 0);
+      const int16_t right = payloadInt16(command.payload, 2);
+      leftElevonTrimUs = constrain(static_cast<int32_t>(left), -250, 250);
+      rightElevonTrimUs = constrain(static_cast<int32_t>(right), -250, 250);
+      break;
+    }
     default:
       result = NanoLinkProtocol::CMD_RESULT_UNKNOWN_OP;
       break;
@@ -756,6 +781,8 @@ void sendTelemetryDump(bool linkOk) {
     frame.rcPackets = rcPacketCount;
     frame.telemetryTxOk = telemetryTxOk;
     frame.telemetryTxFailed = telemetryTxFailed;
+    frame.leftTrimUs = leftElevonTrimUs;
+    frame.rightTrimUs = rightElevonTrimUs;
     transmitFrame(frame, NanoLinkProtocol::TYPE_CONTROL);
   }
 
@@ -1087,19 +1114,17 @@ void loop() {
   updateLed(linkOk);
 
   // Transmitter trigger buttons (throttle-stick trims, pot1 bits 10/11).
-  // Edge-detect the dump trigger and record the RTH request (draft).
-  static bool dumpTriggerPrev = false;
+  // The transmitter latches the dump bit for ~1 s after a tap; while it is
+  // held, dump telemetry at a fast cadence so the burst survives ACK-less
+  // packet loss. The RTH request is recorded (draft).
   const bool dumpTrigger = (rc.pot1 >> NanoLinkProtocol::POT1_DUMP_TRIGGER_SHIFT) & 1u;
   const bool rthTrigger = (rc.pot1 >> NanoLinkProtocol::POT1_RTH_TRIGGER_SHIFT) & 1u;
-  if (dumpTrigger && !dumpTriggerPrev) {
-    lastRadioTelemetryMs = 0;  // force an immediate dump below
-  }
-  dumpTriggerPrev = dumpTrigger;
   if (rthTrigger && mission.state != NanoLinkProtocol::MISSION_RTH_REQUESTED) {
     mission.state = NanoLinkProtocol::MISSION_RTH_REQUESTED;  // draft: recorded only
   }
 
-  if (radioReady && millis() - lastRadioTelemetryMs >= RADIO_TELEMETRY_PERIOD_MS) {
+  const uint32_t dumpPeriod = dumpTrigger ? 250UL : RADIO_TELEMETRY_PERIOD_MS;
+  if (radioReady && millis() - lastRadioTelemetryMs >= dumpPeriod) {
     sendTelemetryDump(linkOk);
     lastRadioTelemetryMs = millis();
   }

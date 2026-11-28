@@ -45,6 +45,7 @@ uint32_t receivedPackets = 0;
 uint32_t lostPackets = 0;
 uint32_t autoAckCount = 0;
 uint32_t lastPacketMs = 0;
+bool lastRpd = false;  // received-power detector of the last aircraft packet
 uint32_t lastStatusMs = 0;
 uint32_t lastOledMs = 0;
 NanoLinkProtocol::SensorFrame latestSensor{};
@@ -69,6 +70,7 @@ const char *opcodeName(uint8_t opcode) {
     case NanoLinkProtocol::CMD_ABORT_MISSION: return "abort_mission";
     case NanoLinkProtocol::CMD_CALIBRATE_LEVEL: return "calibrate_level";
     case NanoLinkProtocol::CMD_RTH: return "rth";
+    case NanoLinkProtocol::CMD_TRIM: return "trim";
     default: return "unknown";
   }
 }
@@ -98,6 +100,23 @@ void printCommandStatus(const char *op, uint16_t seq, bool sent) {
   Serial.println(F("\"}"));
 }
 
+void transmitCommandFrame(const NanoLinkProtocol::CommandFrame &frame) {
+  radio.stopListening();
+  radio.openWritingPipe(CMD_ADDRESS);
+  radio.write(&frame, sizeof(frame), true);  // fire-and-forget (no auto-ACK)
+  radioStartListening();
+}
+
+// ACK-less commands are re-sent for ~1 s to survive packet loss. The aircraft
+// treats commands as idempotent, so repeated delivery is harmless.
+struct PendingCommand {
+  NanoLinkProtocol::CommandFrame frame{};
+  uint32_t deadlineMs = 0;
+  uint32_t nextSendMs = 0;
+  bool active = false;
+};
+PendingCommand pending{};
+
 void sendCommand(uint8_t opcode, const uint8_t *payload) {
   const uint16_t seq = commandSequence++;
   if (!radioReady) {
@@ -113,12 +132,26 @@ void sendCommand(uint8_t opcode, const uint8_t *payload) {
   frame.opcode = opcode;
   memcpy(frame.payload, payload, sizeof(frame.payload));
 
-  radio.stopListening();
-  radio.openWritingPipe(CMD_ADDRESS);
-  radio.write(&frame, sizeof(frame), true);  // fire-and-forget (no auto-ACK)
-  radioStartListening();
+  transmitCommandFrame(frame);
+  pending.frame = frame;
+  pending.deadlineMs = millis() + 1000;
+  pending.nextSendMs = millis() + 50;
+  pending.active = true;
 
   printCommandStatus(opcodeName(opcode), seq, true);
+}
+
+void servicePendingCommand() {
+  if (!pending.active) return;
+  const uint32_t now = millis();
+  if (now >= pending.deadlineMs) {
+    pending.active = false;
+    return;
+  }
+  if (now >= pending.nextSendMs) {
+    pending.nextSendMs = now + 50;
+    if (radioReady) transmitCommandFrame(pending.frame);
+  }
 }
 
 void handleCommandLine(char *line) {
@@ -163,6 +196,12 @@ void handleCommandLine(char *line) {
     sendCommand(NanoLinkProtocol::CMD_CALIBRATE_LEVEL, payload);
   } else if (strcmp(op, "rth") == 0) {
     sendCommand(NanoLinkProtocol::CMD_RTH, payload);
+  } else if (strcmp(op, "trim") == 0 && count >= 4 &&
+             parseInt32(fields[2], &a) && parseInt32(fields[3], &b)) {
+    // Per-elevon trim in microseconds (signed). Low 16 bits little-endian.
+    memcpy(payload + 0, &a, 2);
+    memcpy(payload + 2, &b, 2);
+    sendCommand(NanoLinkProtocol::CMD_TRIM, payload);
   }
 }
 
@@ -383,6 +422,7 @@ void printCommon(uint8_t kind, uint16_t sequence) {
   Serial.print(F(",\"rx_packets\":")); Serial.print(receivedPackets);
   Serial.print(F(",\"lost_packets\":")); Serial.print(lostPackets);
   Serial.print(F(",\"auto_ack_sent\":true,\"auto_ack_count\":")); Serial.print(autoAckCount);
+  Serial.print(F(",\"rpd\":")); printBool(lastRpd);
   Serial.print(F(",\"raw_hex\":\""));
 }
 
@@ -438,6 +478,8 @@ void printControlFrame(const NanoLinkProtocol::ControlFrame &frame, const uint8_
   Serial.print(F(",\"rc_packets\":")); Serial.print(frame.rcPackets);
   Serial.print(F(",\"air_tx_ok\":")); Serial.print(frame.telemetryTxOk);
   Serial.print(F(",\"air_tx_failed\":")); Serial.print(frame.telemetryTxFailed);
+  Serial.print(F(",\"left_trim_us\":")); Serial.print(frame.leftTrimUs);
+  Serial.print(F(",\"right_trim_us\":")); Serial.print(frame.rightTrimUs);
   Serial.println('}');
 }
 
@@ -503,6 +545,7 @@ void emitStatus() {
   Serial.print(F(",\"rc_sniff_packets\":")); Serial.print(sniffPackets);
   Serial.print(F(",\"rc_sniff_age_ms\":"));
   Serial.print(sniffPackets ? (millis() - lastSniffMs) : 65535UL);
+  Serial.print(F(",\"rpd\":")); printBool(lastRpd);
   Serial.print(F(",\"telemetry_age_ms\":"));
   Serial.print(receivedPackets == 0 ? 65535UL : millis() - lastPacketMs);
   Serial.println('}');
@@ -511,6 +554,7 @@ void emitStatus() {
 void handleRadioPacket() {
   uint8_t raw[32]{};
   radio.read(raw, sizeof(raw));
+  lastRpd = radio.testRPD();  // signal strength of this aircraft packet (> -64 dBm)
 
   NanoLinkProtocol::Header header{};
   memcpy(&header, raw, sizeof(header));
@@ -902,6 +946,7 @@ void setup() {
 
 void loop() {
   pollSerialInput();
+  servicePendingCommand();
 #if RADIO_DIAGNOSTIC
   radioDiagLoop();
   return;

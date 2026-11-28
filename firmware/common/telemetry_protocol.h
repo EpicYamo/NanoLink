@@ -34,6 +34,7 @@ constexpr uint8_t CMD_START_MISSION = 4;
 constexpr uint8_t CMD_ABORT_MISSION = 5;
 constexpr uint8_t CMD_CALIBRATE_LEVEL = 6;
 constexpr uint8_t CMD_RTH = 7;  // draft: return-to-home request
+constexpr uint8_t CMD_TRIM = 8; // set per-elevon trim (payload: int16 left, int16 right, us)
 
 constexpr uint8_t MISSION_NONE = 0;
 constexpr uint8_t MISSION_LOADED = 1;
@@ -87,6 +88,8 @@ struct __attribute__((packed)) ControlFrame {
   uint16_t rcPackets;
   uint16_t telemetryTxOk;
   uint16_t telemetryTxFailed;
+  int16_t leftTrimUs;
+  int16_t rightTrimUs;
 };
 
 // Latitude/longitude are degrees * 1e7, altitude is millimeters,
@@ -113,6 +116,7 @@ static_assert(sizeof(GpsFrame) <= 32, "GPS frame exceeds nRF24 payload");
 // CMD_SET_HOME:    int32 lat_e7, int32 lon_e7
 // CMD_SET_WAYPOINT: int32 lat_e7, int32 lon_e7, int32 alt_mm
 // CMD_SET_LOITER:   uint16 radius_m
+// CMD_TRIM:         int16 left_trim_us, int16 right_trim_us
 struct __attribute__((packed)) CommandFrame {
   Header header;
   uint8_t opcode;

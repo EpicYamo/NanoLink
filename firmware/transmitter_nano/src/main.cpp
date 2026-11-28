@@ -82,6 +82,8 @@ bool radioReady = false;
 uint8_t trimButtonFlags = 0;
 bool dumpTrigger = false;
 bool rthTrigger = false;
+uint32_t dumpLatchUntil = 0;
+uint32_t rthLatchUntil = 0;
 
 int16_t stickPulse(uint16_t raw, int16_t low, int16_t high, bool reverse) {
   return reverse ? map(raw, 0, 1023, high, low)
@@ -198,8 +200,16 @@ void readAndFilterSticks() {
 }
 
 void readTriggers() {
-  dumpTrigger = digitalRead(PIN_TRIGGER_DUMP) == LOW;
-  rthTrigger = digitalRead(PIN_TRIGGER_RTH) == LOW;
+  // The two trigger buttons are fire-and-forget events. A quick tap can be as
+  // short as a few milliseconds, so latch the trigger for a full second after
+  // the press: the packet keeps carrying the trigger bit for ~1 s and the
+  // aircraft cannot miss it (no auto-ACK to confirm delivery).
+  const bool dumpNow = digitalRead(PIN_TRIGGER_DUMP) == LOW;
+  const bool rthNow = digitalRead(PIN_TRIGGER_RTH) == LOW;
+  if (dumpNow) dumpLatchUntil = millis() + 1000;
+  if (rthNow) rthLatchUntil = millis() + 1000;
+  dumpTrigger = dumpNow || (millis() < dumpLatchUntil);
+  rthTrigger = rthNow || (millis() < rthLatchUntil);
 }
 
 } // namespace
@@ -224,7 +234,7 @@ void setup() {
     radio.setChannel(RADIO_CHANNEL);
     radio.setDataRate(RF24_250KBPS);
     radio.setPALevel(RF24_PA_MAX);
-    radio.setAutoAck(true);
+    radio.setAutoAck(false);  // fire-and-forget: RC is a continuous ~125 Hz stream
     radio.setRetries(0, 0);
     radio.stopListening();
   }
