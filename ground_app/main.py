@@ -365,8 +365,8 @@ class MainWindow(QMainWindow):
         grid.setContentsMargins(0, 0, 0, 0)
         self.tiles = {
             "serial": StatusTile("USB serial"),
-            "radio": StatusTile("nRF24 / air link"),
-            "rc": StatusTile("RC input"),
+            "radio": StatusTile("Aircraft Connection"),
+            "rc": StatusTile("Transmitter Connection"),
             "imu": StatusTile("MPU9250"),
             "baro": StatusTile("BMP280"),
             "gps": StatusTile("NEO-8M GPS"),
@@ -904,10 +904,6 @@ class MainWindow(QMainWindow):
                 air_tx = ""
                 if "air_tx_ok" in radio or "air_tx_failed" in radio:
                     air_tx = f" · aircraft TX {radio.get('air_tx_ok', 0)}/{radio.get('air_tx_failed', 0)} failed"
-                oled_status = (
-                    f" · OLED 0x{int(radio.get('oled_addr', 0)):02X}"
-                    if radio.get("oled_ready") else " · OLED not detected"
-                )
                 radio_value = (
                     "AIR LINK LIVE" if live else
                     "RADIO READY" if ready and not has_air_data else
@@ -916,8 +912,8 @@ class MainWindow(QMainWindow):
                 )
                 radio_detail = (
                     f"RX {radio.get('rx_packets', 0)} · lost {radio.get('lost_packets', 0)} · "
-                    f"ACK {radio.get('auto_ack_count', 0)} · age {age} ms{air_tx}{oled_status}"
-                    if has_air_data else f"Ground radio ready; no aircraft telemetry yet{oled_status}"
+                    f"ACK {radio.get('auto_ack_count', 0)} · age {age} ms{air_tx}"
+                    if has_air_data else "Ground radio ready; no aircraft telemetry yet"
                 )
                 self.tiles["radio"].set_state(
                     radio_value,
@@ -935,11 +931,11 @@ class MainWindow(QMainWindow):
                 and time.monotonic() - self.store.last_sniff_at < 2.0
             )
             if valid:
-                rc_value = "RC LIVE"
+                rc_value = "TX LIVE"
                 rc_detail = f"Packets {rc.get('rc_packets', 0)} · age {rc.get('rc_age_ms', '—')} ms"
                 rc_color = "#55cf9a"
             elif self.store.last_rc_packet_at:
-                rc_value = "RC LINK LOST"
+                rc_value = "TX LINK LOST"
                 rc_detail = f"Packets {rc.get('rc_packets', 0)} · age {rc.get('rc_age_ms', '—')} ms"
                 rc_color = "#e2aa57"
             elif sniff_fresh:
@@ -963,7 +959,7 @@ class MainWindow(QMainWindow):
             elif self.store.source == "aircraft_usb" and who_am_i:
                 imu_detail = f"WHO_AM_I 0x{who_am_i:02X} · accel/gyro streaming"
             elif not imu.get("mag_ok", True):
-                imu_detail = "accelerometer/gyro OK · magnetometer unavailable"
+                imu_detail = "MPU6500 · accel/gyro OK"
             else:
                 imu_detail = "accelerometer, gyro, and magnetometer streaming"
         elif self.store.source == "aircraft_usb":
