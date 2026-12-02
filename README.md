@@ -28,7 +28,7 @@ flowchart LR
   TX[Arduino Nano transmitter] <-->|nRF24 RC link| FC[STM32F401 aircraft controller]
   IMU[MPU9250 + BMP280] -->|I2C| FC
   GPS[GPS] -->|UART| FC
-  FC -->|USB diagnostics (bench mode)| PC[Computer]
+  FC -->|USB diagnostics - bench mode| PC[Computer]
   FC -->|nRF24 telemetry| GS[STM32F401 ground station]
   GS -->|USB serial| PC
 ```
